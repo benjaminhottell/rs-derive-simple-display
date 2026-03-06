@@ -17,5 +17,8 @@ pub fn derive_display(
 
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
 
-    crate::derive_display::derive_display(&input)
+    match crate::derive_display::derive_display(&input) {
+        Ok(x) => x,
+        Err(e) => e.into_compile_error().into(),
+    }
 }

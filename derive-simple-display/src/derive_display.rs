@@ -6,7 +6,7 @@ use format_parser::{Format, FormatPart};
 #[inline]
 pub fn derive_display(
     input: &syn::DeriveInput,
-) -> proc_macro::TokenStream {
+) -> syn::Result<proc_macro::TokenStream> {
 
     match &input.data {
 
@@ -53,14 +53,9 @@ pub fn derive_display(
                             panic!("named format arguments are not allowed with a variant having unnamed arguments");
                         }
 
-                        let positions = variant_format
-                            .parts
-                            .iter()
-                            .filter(|x| x.is_positional())
-                            .map(|x| match x {
-                                FormatPart::Positional(n, _) => n,
-                                _ => unreachable!(),
-                            })
+                        let used_positions = variant_format
+                            .used_positions()
+                            .into_iter()
                             .collect::<std::collections::HashSet<_>>();
 
                         let rewritten_format: Format = variant_format
@@ -85,7 +80,7 @@ pub fn derive_display(
 
                         let all_bind_names: Vec<_> = (0..fields.unnamed.len())
                             .map(|n| {
-                                if positions.contains(&n) {
+                                if used_positions.contains(&n) {
                                     format!("value{n}")
                                 } else {
                                     format!("_value{n}")
@@ -95,7 +90,7 @@ pub fn derive_display(
                             .collect();
 
                         let used_bind_names: Vec<_> = (0..fields.unnamed.len())
-                            .filter(|x| positions.contains(x))
+                            .filter(|x| used_positions.contains(x))
                             .map(|x| format!("value{x}"))
                             .map(|x| syn::Ident::new(x.as_ref(), variant_ident.span()))
                             .collect();
@@ -120,13 +115,8 @@ pub fn derive_display(
                         }
 
                         let used_names = variant_format
-                           .parts
-                            .iter()
-                            .filter(|x| x.is_named())
-                            .map(|x| match x {
-                                FormatPart::Named(n, _) => n,
-                                _ => unreachable!(),
-                            })
+                            .used_names()
+                            .into_iter()
                             .map(|x| syn::Ident::new(x, variant_ident.span()))
                             .collect::<Vec<_>>();
 
@@ -168,7 +158,7 @@ pub fn derive_display(
 
             let enum_ident = &input.ident;
 
-            quote! {
+            Ok(quote! {
                 impl #impl_gen ::core::fmt::Display
                     for #enum_ident #impl_ty_gen
                     #impl_where_gen
@@ -182,7 +172,7 @@ pub fn derive_display(
                         }
                     }
                 }
-            }.into()
+            }.into())
         }
 
         syn::Data::Struct(data) => {
@@ -221,14 +211,9 @@ pub fn derive_display(
                         panic!("named format arguments are not allowed with a struct having unnamed arguments");
                     }
 
-                    let positions = struct_format
-                        .parts
-                        .iter()
-                        .filter(|x| x.is_positional())
-                        .map(|x| match x {
-                            FormatPart::Positional(n, _) => n,
-                            _ => unreachable!(),
-                        })
+                    let used_positions = struct_format
+                        .used_positions()
+                        .into_iter()
                         .collect::<std::collections::HashSet<_>>();
 
                     let rewritten_format: Format = struct_format
@@ -252,12 +237,12 @@ pub fn derive_display(
                     );
 
                     let used_bind_names: Vec<_> = (0..fields.unnamed.len())
-                        .filter(|x| positions.contains(x))
+                        .filter(|x| used_positions.contains(x))
                         .map(|x| format!("value{x}"))
                         .map(|x| syn::Ident::new(x.as_ref(), struct_ident.span()))
                         .collect();
 
-                    quote! {
+                    Ok(quote! {
                         impl #impl_gen ::core::fmt::Display
                             for #struct_ident #impl_ty_gen
                             #impl_where_gen
@@ -273,7 +258,7 @@ pub fn derive_display(
                                 )
                             }
                         }
-                    }.into()
+                    }.into())
                 }
 
                 syn::Fields::Named(_) => {
@@ -283,17 +268,12 @@ pub fn derive_display(
                     }
 
                     let used_names = struct_format
-                       .parts
-                        .iter()
-                        .filter(|x| x.is_named())
-                        .map(|x| match x {
-                            FormatPart::Named(n, _) => n,
-                            _ => unreachable!(),
-                        })
+                        .used_names()
+                        .into_iter()
                         .map(|x| syn::Ident::new(x, struct_ident.span()))
                         .collect::<Vec<_>>();
 
-                    quote! {
+                    Ok(quote! {
                         impl #impl_gen ::core::fmt::Display
                             for #struct_ident #impl_ty_gen
                             #impl_where_gen
@@ -309,11 +289,11 @@ pub fn derive_display(
                                 )
                             }
                         }
-                    }.into()
+                    }.into())
                 }
 
                 syn::Fields::Unit => {
-                    quote! {
+                    Ok(quote! {
                         impl #impl_gen ::core::fmt::Display
                             for #struct_ident #impl_ty_gen
                             #impl_where_gen
@@ -325,7 +305,7 @@ pub fn derive_display(
                                 write!(f, #struct_format_lit)
                             }
                         }
-                    }.into()
+                    }.into())
                 }
             }
 

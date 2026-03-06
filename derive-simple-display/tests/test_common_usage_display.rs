@@ -20,6 +20,13 @@ pub enum Value {
 
 }
 
+#[derive(SimpleDisplay)]
+#[display("{x}, {y}")]
+pub struct Point {
+    x: f32,
+    y: f32,
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

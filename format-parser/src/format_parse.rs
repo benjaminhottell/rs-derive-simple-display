@@ -144,6 +144,26 @@ impl Format {
         }
     }
 
+    pub fn used_positions(&self) -> impl IntoIterator<Item=usize> {
+        self
+            .parts
+            .iter()
+            .flat_map(|x| match x {
+                FormatPart::Positional(x, _) => Some(*x),
+                _ => None,
+            })
+    }
+
+    pub fn used_names(&self) -> impl IntoIterator<Item=&str> {
+        self
+            .parts
+            .iter()
+            .flat_map(|x| match x {
+                FormatPart::Named(x, _) => Some(x.as_ref()),
+                _ => None,
+            })
+    }
+
 }
 
 impl Default for Format {
