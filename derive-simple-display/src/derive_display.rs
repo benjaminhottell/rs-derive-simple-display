@@ -1,7 +1,106 @@
+use syn::spanned::Spanned;
 use zotm::Zotm;
 use quote::quote;
 
 use format_parser::{Format, FormatPart};
+
+enum DisplayAttrArgs {
+    /// Usage like: #[display("...")]
+    Format(Format),
+    /// Usage like: #[display(todo)]
+    Todo,
+}
+
+impl syn::parse::Parse for DisplayAttrArgs {
+    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+
+        let span = input.span();
+
+        if input.peek(syn::LitStr) {
+
+            let value: syn::LitStr = input.parse()?;
+
+            let format: Format = value.value()
+                .parse()
+                .map_err(|e| syn::Error::new_spanned(
+                    value,
+                    format!("failed to parse format string: {}", e),
+                ))?;
+
+            return Ok(DisplayAttrArgs::Format(format));
+
+        } else if input.peek(syn::Ident) {
+
+            let ident: syn::Ident = input.parse()?;
+
+            if ident == "todo" {
+                return Ok(DisplayAttrArgs::Todo);
+            }
+        }
+
+        Err(syn::Error::new(
+            span,
+            "invalid usage of #[display(...)], use a format string or `todo`"
+        ))
+    }
+}
+
+struct DisplayAttr {
+    pub args: DisplayAttrArgs,
+}
+
+impl DisplayAttr {
+
+    pub fn from_attrs<'a, T>(
+        span: proc_macro2::Span,
+        attrs: T
+    ) -> syn::Result<Self>
+    where
+        T: IntoIterator<Item=&'a syn::Attribute>,
+    {
+
+        let attrs = attrs
+            .into_iter()
+            .filter(|x| x.path().is_ident("display"));
+
+        let attr = match Zotm::from_iter(attrs) {
+            Zotm::One(x) => x,
+            Zotm::TooMany => {
+                return Err(syn::Error::new(
+                    span,
+                    "#[display(...)] cannot be specified more than once"
+                ));
+            }
+            Zotm::Zero => {
+                return Err(syn::Error::new(
+                    span,
+                    "#[display(...)] must be specified once"
+                ));
+            }
+        };
+
+        let args = attr.parse_args()?;
+
+        Ok(Self {
+            args,
+        })
+    }
+
+    pub fn from_variant(variant: &syn::Variant) -> syn::Result<Self> {
+        Self::from_attrs(
+            variant.span(),
+            &variant.attrs,
+        )
+    }
+
+    pub fn from_struct(struct_: &syn::DeriveInput) -> syn::Result<Self> {
+        Self::from_attrs(
+            struct_.span(),
+            &struct_.attrs,
+        )
+    }
+
+}
 
 #[inline]
 pub fn derive_display(
@@ -24,27 +123,21 @@ pub fn derive_display(
 
                 let variant_ident = &variant.ident;
 
-                let variant_display = match Zotm::from_iter(
-                    variant
-                        .attrs
-                        .iter()
-                        .filter(|x| x.path().is_ident("display"))
-                ) {
-                    Zotm::One(x) => x,
-                    Zotm::TooMany => panic!("#[display(...)] cannot be specified more than once on a variant"),
-                    Zotm::Zero => panic!("#[display(...)] must be specified on each variant"),
+                let variant_attr = DisplayAttr::from_variant(variant)?;
+
+                let variant_format = match variant_attr.args {
+                    DisplayAttrArgs::Format(x) => x,
+                    DisplayAttrArgs::Todo => {
+                        branches.push(quote! {
+                            Self::#variant_ident {..} => {
+                                todo!()
+                            }
+                        });
+                        continue;
+                    }
                 };
 
-                let variant_display: syn::LitStr = variant_display
-                    .parse_args()
-                    .expect("#[display(...)] must have a string literal");
-
-                let variant_format_lit = variant_display
-                    .value();
-
-                let variant_format: Format = variant_format_lit
-                    .parse()
-                    .unwrap();
+                let variant_format_lit = variant_format.to_string();
 
                 match &variant.fields {
                     syn::Fields::Unnamed(fields) => {
@@ -179,29 +272,30 @@ pub fn derive_display(
 
             let (impl_gen, impl_ty_gen, impl_where_gen) = input.generics.split_for_impl();
 
-            let struct_display = match Zotm::from_iter(
-                input
-                    .attrs
-                    .iter()
-                    .filter(|x| x.path().is_ident("display"))
-            ) {
-                Zotm::One(x) => x,
-                Zotm::TooMany => panic!("#[display(...)] cannot be specified more than once on this struct"),
-                Zotm::Zero => panic!("#[display(...)] must be specified once on this struct"),
+            let struct_ident = &input.ident;
+
+            let struct_display = DisplayAttr::from_struct(input)?;
+
+            let struct_format = match struct_display.args {
+                DisplayAttrArgs::Format(x) => x,
+                DisplayAttrArgs::Todo => {
+                    return Ok(quote! {
+                        impl #impl_gen ::core::fmt::Display
+                            for #struct_ident #impl_ty_gen
+                            #impl_where_gen
+                        {
+                            fn fmt(
+                                &self,
+                                f: &mut ::core::fmt::Formatter<'_>,
+                            ) -> ::core::fmt::Result {
+                                todo!()
+                            }
+                        }
+                    }.into());
+                }
             };
 
-            let struct_display: syn::LitStr = struct_display
-                .parse_args()
-                .expect("#[display(...)] must have a string literal");
-
-            let struct_format_lit = struct_display
-                .value();
-
-            let struct_format: Format = struct_format_lit
-                .parse()
-                .unwrap();
-
-            let struct_ident = &input.ident;
+            let struct_format_lit = struct_format.to_string();
 
             match &data.fields {
 
